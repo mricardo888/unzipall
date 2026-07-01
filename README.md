@@ -388,7 +388,7 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 - **Documentation**: Check this README and docstrings
 - **Issues**: [GitHub Issues](https://github.com/mricardo/unzipall/issues)
 - **Discussions**: [GitHub Discussions](https://github.com/mricardo/unzipall/discussions)
-- **Email**: ricardo.lee.cm@gmail.com
+- **Email**: ricardo.devstudio@gmail.com
 
 ---
 
