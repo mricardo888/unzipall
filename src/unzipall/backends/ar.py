@@ -8,6 +8,8 @@ import importlib
 import io
 import lzma
 import os
+import shutil
+import subprocess  # nosec B404
 import tarfile
 import tempfile
 import zlib
@@ -27,6 +29,15 @@ _AR_MAGIC = b"!<arch>\n"
 _HEADER_SIZE = 60
 _MAX_STRTAB_SIZE = 16 * (1 << 20)
 _MAX_BSD_NAME_LEN = 8192
+_AR_SYMBOL_TABLES = frozenset(
+    {
+        "/",
+        "__.SYMDEF",
+        "__.SYMDEF SORTED",
+        "__.SYMDEF_64",
+        "__.SYMDEF_64 SORTED",
+    }
+)
 
 
 def _parse_decimal(raw: bytes, field: str) -> int:
@@ -92,6 +103,47 @@ def _extract_deb_data_tar(
                 pass
 
 
+def _stream_tar_from_cmd(
+    cmd: list[str],
+    archive_path: Path,
+    session: ExtractionSession,
+) -> None:
+    proc = subprocess.Popen(  # nosec B603
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        shell=False,
+    )
+    killed = False
+    try:
+        if proc.stdout is None:  # pragma: no cover
+            raise CorruptedArchiveError("Failed to open subprocess stdout pipe")
+        with tarfile.open(fileobj=proc.stdout, mode="r|") as tf:
+            extract_tar_fileobj(tf, session, archive_label=archive_path)
+        while proc.stdout.read(MULTI_COPY_BUFSIZE):
+            pass
+    except Exception:
+        killed = True
+        proc.kill()
+        raise
+    finally:
+        if proc.stdout is not None:
+            proc.stdout.close()
+        stderr_bytes = b""
+        if proc.stderr is not None:
+            try:
+                stderr_bytes = proc.stderr.read()
+            finally:
+                proc.stderr.close()
+        rc = proc.wait()
+        if not killed and rc != 0:
+            msg = stderr_bytes.decode("utf-8", errors="replace").strip()
+            raise CorruptedArchiveError(
+                f"Corrupted DEB zstd payload in {archive_path}: {msg or rc}"
+            )
+
+
 def _resolve_ar_name(
     raw_name: bytes,
     raw_size: int,
@@ -106,7 +158,7 @@ def _resolve_ar_name(
             raise CorruptedArchiveError("Invalid BSD AR extended filename") from exc
         if name_len < 0 or name_len > _MAX_BSD_NAME_LEN or name_len > raw_size:
             raise CorruptedArchiveError("Out-of-bounds BSD AR extended filename")
-        ext_name = read_exact(fh, name_len).rstrip(b"\x00")
+        ext_name = read_exact(fh, name_len).split(b"\x00", 1)[0]
         try:
             return (
                 ext_name.decode("utf-8", errors="surrogateescape"),
@@ -189,7 +241,7 @@ def extract_ar(
                         raw_name, raw_size, fh, gnu_strtab
                     )
                     payload_offset = data_start + (raw_size - payload_size)
-                    if name != "/":
+                    if name not in _AR_SYMBOL_TABLES:
                         if name.lower().startswith("data.tar"):
                             saw_data_tar = True
                             data_tar_entry = (name, payload_offset, payload_size)
@@ -205,7 +257,7 @@ def extract_ar(
                     _extract_deb_data_tar(name, limited, archive_path, session)
                     extracted_deb = True
                 except UnsupportedFormatError:
-                    if is_deb and name.lower() == "data.tar.zst":
+                    if name.lower() == "data.tar.zst":
                         delegate_external = True
                     else:
                         raise
@@ -226,41 +278,86 @@ def extract_ar(
                         chunk_size=MULTI_COPY_BUFSIZE,
                     )
         if delegate_external and data_tar_entry is not None:
-            from .external import _bsdtar_command, _extract_staged, find_bsdtar
-
-            tool_bsdtar = find_bsdtar()
-            if tool_bsdtar is None:
-                raise UnsupportedFormatError(
-                    "DEB with zstd payload requires Python 3.14+ or bsdtar CLI"
+            zstd_bin = shutil.which("zstd")
+            dpkg_deb_bin = shutil.which("dpkg-deb") if zstd_bin is None else None
+            if zstd_bin is not None:
+                _, payload_offset, payload_size = data_tar_entry
+                fd, tmp_name = tempfile.mkstemp(
+                    prefix=".unzipall_deb_", suffix=".tar.zst", dir=session.root_real
                 )
-            _, payload_offset, payload_size = data_tar_entry
-            fd, tmp_name = tempfile.mkstemp(
-                prefix=".unzipall_deb_", suffix=".tar.zst", dir=session.root_real
-            )
-            tmp_path = Path(tmp_name)
-            try:
-                with open(archive_path, "rb") as raw, os.fdopen(fd, "wb") as dst:
-                    raw.seek(payload_offset)
-                    limited = LimitedReader(raw, payload_size)
-                    while True:
-                        buf = limited.read(MULTI_COPY_BUFSIZE)
-                        if not buf:
-                            break
-                        dst.write(buf)
-                _extract_staged(
-                    lambda stage: _bsdtar_command(
-                        tool_bsdtar, str(tmp_path.resolve()), None, stage
-                    ),
+                tmp_path = Path(tmp_name)
+                try:
+                    with open(archive_path, "rb") as raw, os.fdopen(fd, "wb") as dst:
+                        raw.seek(payload_offset)
+                        limited = LimitedReader(raw, payload_size)
+                        while True:
+                            buf = limited.read(MULTI_COPY_BUFSIZE)
+                            if not buf:
+                                break
+                            dst.write(buf)
+                    _stream_tar_from_cmd(
+                        [
+                            os.path.abspath(zstd_bin),
+                            "-dc",
+                            "--",
+                            str(tmp_path.resolve()),
+                        ],
+                        archive_path,
+                        session,
+                    )
+                finally:
+                    try:
+                        tmp_path.unlink()
+                    except OSError:
+                        pass
+            elif dpkg_deb_bin is not None:
+                _stream_tar_from_cmd(
+                    [
+                        os.path.abspath(dpkg_deb_bin),
+                        "--fsys-tarfile",
+                        "--",
+                        str(archive_path.resolve()),
+                    ],
                     archive_path,
                     session,
-                    None,
-                    300,
                 )
-            finally:
+            else:
+                from .external import _bsdtar_command, _extract_staged, find_bsdtar
+
+                tool_bsdtar = find_bsdtar()
+                if tool_bsdtar is None:
+                    raise UnsupportedFormatError(
+                        "DEB with zstd payload requires Python 3.14+, "
+                        "zstd, dpkg-deb, or bsdtar CLI"
+                    )
+                _, payload_offset, payload_size = data_tar_entry
+                fd, tmp_name = tempfile.mkstemp(
+                    prefix=".unzipall_deb_", suffix=".tar.zst", dir=session.root_real
+                )
+                tmp_path = Path(tmp_name)
                 try:
-                    tmp_path.unlink()
-                except OSError:
-                    pass
+                    with open(archive_path, "rb") as raw, os.fdopen(fd, "wb") as dst:
+                        raw.seek(payload_offset)
+                        limited = LimitedReader(raw, payload_size)
+                        while True:
+                            buf = limited.read(MULTI_COPY_BUFSIZE)
+                            if not buf:
+                                break
+                            dst.write(buf)
+                    _extract_staged(
+                        lambda stage: _bsdtar_command(
+                            tool_bsdtar, str(tmp_path.resolve()), None, stage
+                        ),
+                        archive_path,
+                        session,
+                        None,
+                        300,
+                    )
+                finally:
+                    try:
+                        tmp_path.unlink()
+                    except OSError:
+                        pass
     except OSError as exc:
         if isinstance(exc, ArchiveExtractionError):
             raise

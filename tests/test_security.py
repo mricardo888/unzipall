@@ -124,10 +124,12 @@ def test_s5_tar_strips_setuid_and_world_writable(tmp_path: Path) -> None:
         _add_tar_entry(tf, "run.sh", b"#!/bin/sh\n", mode=0o4777)
     out = tmp_path / "out"
     assert unzipall.extract(arc, out) is True
-    mode = os.stat(out / "run.sh").st_mode
-    assert not (mode & stat.S_ISUID)
-    assert not (mode & stat.S_ISGID)
-    assert not (mode & 0o022)
+    assert (out / "run.sh").read_bytes() == b"#!/bin/sh\n"
+    if sys.platform != "win32":
+        mode = os.stat(out / "run.sh").st_mode
+        assert not (mode & stat.S_ISUID)
+        assert not (mode & stat.S_ISGID)
+        assert not (mode & 0o022)
 
 
 def test_s6_special_files_rejected_in_tar_and_cpio(tmp_path: Path) -> None:

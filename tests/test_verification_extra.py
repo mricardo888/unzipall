@@ -10,6 +10,7 @@ import shutil
 import stat
 import struct
 import subprocess
+import sys
 import tarfile
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -221,7 +222,8 @@ def test_bsdtar_real_xar_variants(tmp_path: Path, comp: str) -> None:
     assert (out / "sub" / "data.bin").read_bytes() == data
     assert (out / "empty.txt").read_bytes() == b""
     assert os.path.islink(out / "link.bin")
-    assert os.stat(out / "run.sh").st_mode & stat.S_IXUSR
+    if sys.platform != "win32":
+        assert os.stat(out / "run.sh").st_mode & stat.S_IXUSR
 
 
 @pytest.mark.requires_system_tools
@@ -505,6 +507,77 @@ def test_ar_bsd_and_gnu_names_and_malformed_containers(tmp_path: Path) -> None:
     out_gnu = tmp_path / "out_gnu"
     assert unzipall.extract(ar_gnu, out_gnu) is True
     assert (out_gnu / "long_gnu_member_filename.txt").read_bytes() == gnu_data
+
+    # BSD __.SYMDEF SORTED symbol table skipped and NUL-terminated #1/12 name parsed
+    sym_name = b"__.SYMDEF SORTED\x00\x00\x00\x00"[:20]
+    sym_data = b"\x00" * 8
+    sym_hdr = (
+        b"#1/20".ljust(16)
+        + b"0".ljust(12)
+        + b"0".ljust(6)
+        + b"0".ljust(6)
+        + b"100644".ljust(8)
+        + str(len(sym_name) + len(sym_data)).ljust(10).encode("ascii")
+        + b"`\n"
+    )
+    real_name = b"real.txt\x00pad"
+    real_data = b"payload"
+    real_hdr = (
+        b"#1/12".ljust(16)
+        + b"0".ljust(12)
+        + b"0".ljust(6)
+        + b"0".ljust(6)
+        + b"100644".ljust(8)
+        + str(len(real_name) + len(real_data)).ljust(10).encode("ascii")
+        + b"`\n"
+    )
+    ar_sym = tmp_path / "bsd_sym.ar"
+    ar_sym.write_bytes(
+        b"!<arch>\n"
+        + sym_hdr
+        + sym_name
+        + sym_data
+        + real_hdr
+        + real_name
+        + real_data
+        + b"\n"
+    )
+    out_sym = tmp_path / "out_sym"
+    assert unzipall.extract(ar_sym, out_sym) is True
+    assert not (out_sym / "__.SYMDEF SORTED").exists()
+    assert (out_sym / "real.txt").read_bytes() == b"payload"
+
+    # dpkg-deb --fsys-tarfile fallback when stdlib zstd and zstd CLI are unavailable
+    real_dpkg_deb = shutil.which("dpkg-deb")
+    if real_dpkg_deb is not None:
+        pkg = tmp_path / "zstd_pkg"
+        (pkg / "DEBIAN").mkdir(parents=True)
+        (pkg / "DEBIAN" / "control").write_text(
+            "Package: zstdtest\nVersion: 1.0\nArchitecture: all\n"
+            "Maintainer: t@example.com\nDescription: test\n",
+            encoding="utf-8",
+        )
+        (pkg / "usr" / "share").mkdir(parents=True)
+        (pkg / "usr" / "share" / "hello.txt").write_text(
+            "via dpkg-deb fallback", encoding="utf-8"
+        )
+        deb_zst = tmp_path / "fallback.deb"
+        subprocess.run(["dpkg-deb", "--build", str(pkg), str(deb_zst)], check=True)
+        orig_which = shutil.which
+
+        def fake_which(cmd: str, *args: Any, **kwargs: Any) -> str | None:
+            if cmd == "zstd":
+                return None
+            return orig_which(cmd, *args, **kwargs)
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(ar_mod, "has_stdlib_zstd", lambda: False)
+            mp.setattr(shutil, "which", fake_which)
+            out_fb = tmp_path / "out_dpkg_fb"
+            assert unzipall.extract(deb_zst, out_fb) is True
+            assert (out_fb / "usr" / "share" / "hello.txt").read_text(
+                encoding="utf-8"
+            ) == "via dpkg-deb fallback"
 
     # Malformed .deb missing data.tar
     bad_deb = tmp_path / "bad.deb"

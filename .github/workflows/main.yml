@@ -22,6 +22,8 @@ jobs:
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
         mode: [core, all]
         exclude:
+          - os: ubuntu-latest
+            python-version: "3.9"
           - python-version: "3.9"
             mode: all
           - os: macos-latest
@@ -44,6 +46,10 @@ jobs:
           - os: windows-latest
             python-version: "3.14"
             mode: all
+        include:
+          - os: ubuntu-24.04
+            python-version: "3.9"
+            mode: core
 
     steps:
       - name: Checkout source
@@ -107,14 +113,10 @@ jobs:
   publish:
     name: Build and Publish to PyPI
     needs: [test, security]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     permissions:
-      id-token: write
       contents: read
-    environment:
-      name: pypi
-      url: https://pypi.org/p/unzipall
 
     steps:
       - name: Checkout source
@@ -125,10 +127,13 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install build tools
+      - name: Build distribution packages
         run: |
           python -m pip install --upgrade pip build
           python -m build
 
-      - name: Publish via PyPI Trusted Publishing (OIDC)
+      - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          skip-existing: true

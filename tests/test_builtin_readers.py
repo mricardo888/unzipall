@@ -145,7 +145,7 @@ def test_ar_and_dpkg_deb_real_tools(tmp_path: Path) -> None:
         f = tmp_path / "item.txt"
         f.write_bytes(b"ar member content")
         ar_path = tmp_path / "sample.ar"
-        subprocess.run(["ar", "rcs", str(ar_path), str(f)], check=True)
+        subprocess.run(["ar", "rc", str(ar_path), "item.txt"], cwd=tmp_path, check=True)
         out_ar = tmp_path / "out_ar"
         assert unzipall.extract(ar_path, out_ar) is True
         assert (out_ar / "item.txt").read_bytes() == b"ar member content"
