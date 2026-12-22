@@ -1,89 +1,113 @@
 """Universal Archive Extractor Library."""
 
-from pathlib import Path
-from typing import Optional, Union, List
+from __future__ import annotations
 
-from .core import ArchiveExtractor, ArchiveExtractionError
-from .exceptions import *
+from typing import TYPE_CHECKING, Optional, Union
 
-__version__ = "1.0.0"
+from .exceptions import (
+    ArchiveExtractionError,
+    ArchiveTooLargeError,
+    CorruptedArchiveError,
+    DiskSpaceError,
+    ExtractionPermissionError,
+    FileConflictError,
+    InvalidPasswordError,
+    PasswordRequiredError,
+    UnsafeArchiveError,
+    UnsupportedFormatError,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from .core import ArchiveExtractor
+
+    __version__: str
+
 __author__ = "mricardo"
 __email__ = "ricardo.lee.cm@gmail.com"
 
-# Create a default instance for direct function calls
-_default_extractor = ArchiveExtractor()
+_default_extractor: Optional[ArchiveExtractor] = None
 
 
-def extract(archive_path: Union[str, Path],
-            extract_to: Union[str, Path, None] = None,
-            password: Optional[str] = None,
-            verbose: bool = False) -> bool:
-    """
-    Extract an archive to the specified directory.
+def __getattr__(name: str) -> object:
+    if name == "ArchiveExtractor":
+        from .core import ArchiveExtractor as _ArchiveExtractor
 
-    Args:
-        archive_path: Path to the archive file
-        extract_to: Directory to extract files to (default: same directory as archive)
-        password: Password for encrypted archives
-        verbose: Enable verbose logging
+        return _ArchiveExtractor
+    if name == "__version__":
+        from importlib.metadata import PackageNotFoundError, version
 
-    Returns:
-        bool: True if extraction successful, False otherwise
+        try:
+            return version("unzipall")
+        except PackageNotFoundError:
+            return "0.0.0"
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-    Raises:
-        ArchiveExtractionError: If extraction fails
 
-    Example:
-        import unzipall
-        unzipall.extract('archive.zip')
-        unzipall.extract('archive.zip', 'output_folder')
-        unzipall.extract('encrypted.7z', password='secret')
-    """
+def _get_default_extractor(verbose: bool = False) -> ArchiveExtractor:
     global _default_extractor
+    if _default_extractor is None or _default_extractor.verbose != verbose:
+        from .core import ArchiveExtractor as _ArchiveExtractor
 
-    # Create new extractor if verbose setting changed
-    if verbose != _default_extractor.verbose:
-        _default_extractor = ArchiveExtractor(verbose=verbose)
-
-    # Default extract_to to same directory as archive
-    if extract_to is None:
-        archive_path_obj = Path(archive_path)
-        extract_to = archive_path_obj.parent / archive_path_obj.stem
-
-    return _default_extractor.extract(archive_path, extract_to, password)
+        _default_extractor = _ArchiveExtractor(verbose=verbose)
+    return _default_extractor
 
 
-def list_supported_formats() -> List[str]:
+def _default_output_dir(archive_path: Path) -> Path:
+    from .detect import COMPOUND_EXTENSIONS
+
+    name_lower = archive_path.name.lower()
+    for ext in COMPOUND_EXTENSIONS:
+        if name_lower.endswith(ext) and len(archive_path.name) > len(ext):
+            return archive_path.parent / archive_path.name[: -len(ext)]
+    return archive_path.parent / archive_path.stem
+
+
+def extract(
+    archive_path: Union[str, Path],
+    extract_to: Union[str, Path, None] = None,
+    password: Optional[str] = None,
+    verbose: bool = False,
+    *,
+    overwrite: bool = False,
+    max_total_size: Optional[int] = None,
+    max_ratio: Optional[float] = None,
+    max_files: Optional[int] = None,
+    keep_partial: bool = False,
+) -> bool:
+    """Extract an archive to `extract_to` (default: sibling directory named after stem).
+
+    Returns True on success and raises an ArchiveExtractionError subclass on failure.
     """
-    Get a list of supported archive formats.
+    from pathlib import Path as _Path
 
-    Returns:
-        List[str]: List of supported file extensions
+    extractor = _get_default_extractor(verbose=verbose)
+    dest = (
+        _default_output_dir(_Path(archive_path))
+        if extract_to is None
+        else _Path(extract_to)
+    )
+    return extractor.extract(
+        archive_path,
+        dest,
+        password=password,
+        overwrite=overwrite,
+        max_total_size=max_total_size,
+        max_ratio=max_ratio,
+        max_files=max_files,
+        keep_partial=keep_partial,
+    )
 
-    Example:
-        import unzipall
-        formats = unzipall.list_supported_formats()
-        print(formats)
-    """
-    return _default_extractor.list_supported_formats()
+
+def list_supported_formats() -> list[str]:
+    """Return sorted archive extensions supported in the current environment."""
+    return _get_default_extractor().list_supported_formats()
 
 
 def is_supported(file_path: Union[str, Path]) -> bool:
-    """
-    Check if a file format is supported.
-
-    Args:
-        file_path: Path to file to check
-
-    Returns:
-        bool: True if format is supported
-
-    Example:
-        import unzipall
-        if unzipall.is_supported('archive.zip'):
-            unzipall.extract('archive.zip')
-    """
-    return _default_extractor.is_supported(file_path)
+    """Return True if the archive format for `file_path` is supported."""
+    return _get_default_extractor().is_supported(file_path)
 
 
 __all__ = [
@@ -95,7 +119,11 @@ __all__ = [
     "InvalidPasswordError",
     "ExtractionPermissionError",
     "DiskSpaceError",
+    "UnsafeArchiveError",
+    "ArchiveTooLargeError",
+    "FileConflictError",
     "extract",
     "list_supported_formats",
     "is_supported",
+    "__version__",
 ]
