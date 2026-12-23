@@ -97,7 +97,7 @@ unzipall --version
 | **Streams** | `.gz`, `.bz2`, `.xz`, `.lzma` | Stdlib (1 MiB streaming buffer) |
 | **UNIX Compress** | `.z`, `.tar.z`, `.taz` | Pure-Python streaming LZW |
 | **Zstandard** | `.zst`, `.tar.zst`, `.tzst` | Stdlib `compression.zstd` (Python 3.14+) |
-| **Containers** | `.cpio`, `.ar`, `.deb`, `.rpm`, `.iso`, `.xar`, `.pkg` | Pure-stdlib readers (ISO 9660 PVD, Joliet, Rock Ridge `PX`/`SL`/`NM`/`CE`, Level 3 multi-extent; `bsdtar` fallback for `data.tar.zst` `.deb` on < 3.14 & UDF `.iso`) |
+| **Containers** | `.cpio`, `.ar`, `.deb`, `.rpm`, `.iso`, `.xar`, `.pkg` | Pure-stdlib readers (ISO 9660 PVD, Joliet, Rock Ridge `PX`/`SL`/`NM`/`CE`, Level 3 multi-extent; `zstd`/`dpkg-deb`/`bsdtar` fallback for `data.tar.zst` `.deb` on < 3.14 & `7z`/`bsdtar` fallback for UDF `.iso`) |
 | **7-Zip** | `.7z`, `.cb7` | Optional `py7zr>=1.1.3` (Python 3.10+) -> `7zz`/`7z` -> `bsdtar` |
 | **RAR** | `.rar`, `.cbr` | `unrar`/`unar` -> `7zz`/`7z` -> `bsdtar` |
 | **Other / Windows** | `.cab`, `.lzh`, `.lha`, `.udf`, `.arj`, `.chm`, `.wim`, `.vhd`, `.cso`, `.zpaq`, `.msi`, `.exe` | ZIP-SFX / `py7zr` / `7zz`/`7z` / `bsdtar` / `zpaq` / `msiexec` |

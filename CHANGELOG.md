@@ -35,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   configurable timeouts.
 - **S10 (Medium) — Supply-chain CI hardening:** GitHub Actions pinned by full commit
   SHA, automated test and security gates (`bandit`, `pip-audit`, `mypy`, `flake8`,
-  `black`), tag-only releases using PyPI Trusted Publishing (OIDC), and Dependabot.
+  `black`), gated PyPI publishing, and Dependabot.
 - **S11 (Low) — No silent overwrites by default:** Extraction raises
   `FileConflictError` unless `overwrite=True` (CLI `--overwrite`) is passed.
 - **S12 (Low) — Thread safety:** Removed process-global `os.chdir()` calls.
@@ -75,7 +75,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pure-stdlib content-first magic-byte format detector (`src/unzipall/detect.py`),
   including V7 TAR header checksum and classic `.lzma` (`FORMAT_ALONE`) detection.
 - Pure-stdlib readers for `.z`/`.tar.z`/`.taz` (LZW), `.cpio` (newc/crc/odc/old-bin),
-  `.ar`/`.deb` (with `bsdtar` fallback for `data.tar.zst` on Python < 3.14), `.rpm`,
+  `.ar`/`.deb` (with `zstd`/`dpkg-deb`/`bsdtar` fallback for `data.tar.zst` on
+  Python < 3.14), `.rpm`,
   `.iso` (ISO 9660 PVD, Joliet UCS-2BE, Rock Ridge `PX`/`SL`/`NM`/`CE`, Level 3
   multi-extent files, ancestor cycle check), and `.xar`/`.pkg` (constant-memory
   streaming zlib/gzip reader + hardened `xml.parsers.expat`).

@@ -145,10 +145,33 @@ def test_ar_and_dpkg_deb_real_tools(tmp_path: Path) -> None:
         f = tmp_path / "item.txt"
         f.write_bytes(b"ar member content")
         ar_path = tmp_path / "sample.ar"
-        subprocess.run(["ar", "rc", str(ar_path), "item.txt"], cwd=tmp_path, check=True)
+        subprocess.run(
+            ["ar", "rcS", str(ar_path), "item.txt"], cwd=tmp_path, check=True
+        )
         out_ar = tmp_path / "out_ar"
         assert unzipall.extract(ar_path, out_ar) is True
         assert (out_ar / "item.txt").read_bytes() == b"ar member content"
+
+        if shutil.which("cc"):
+            c_src = tmp_path / "sym.c"
+            c_obj = tmp_path / "sym.o"
+            c_src.write_text("int unzipall_sym(void) { return 7; }\n", encoding="utf-8")
+            if (
+                subprocess.run(
+                    ["cc", "-c", str(c_src), "-o", str(c_obj)],
+                    capture_output=True,
+                ).returncode
+                == 0
+            ):
+                lib_path = tmp_path / "libsym.ar"
+                subprocess.run(
+                    ["ar", "rcs", str(lib_path), "sym.o"],
+                    cwd=tmp_path,
+                    check=True,
+                )
+                out_lib = tmp_path / "out_lib"
+                assert unzipall.extract(lib_path, out_lib) is True
+                assert (out_lib / "sym.o").read_bytes() == c_obj.read_bytes()
 
     if shutil.which("dpkg-deb"):
         pkg = tmp_path / "pkg"

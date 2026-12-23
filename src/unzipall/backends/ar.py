@@ -32,6 +32,7 @@ _MAX_BSD_NAME_LEN = 8192
 _AR_SYMBOL_TABLES = frozenset(
     {
         "/",
+        "/SYM64",
         "__.SYMDEF",
         "__.SYMDEF SORTED",
         "__.SYMDEF_64",
